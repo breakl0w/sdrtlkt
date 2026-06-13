@@ -51,6 +51,18 @@ def resolve(name):
     return shutil.which(name) or shutil.which(name, path="/usr/local/bin:/usr/bin")
 
 
+def find_pysim():
+    """pySim-prog.py из PATH или из клона (~/pysim)."""
+    p = resolve("pySim-prog.py")
+    if p:
+        return p
+    for d in (Path.home() / "pysim", Path("/home/yurcev/pysim"), Path("/opt/pysim")):
+        f = d / "pySim-prog.py"
+        if f.exists():
+            return str(f)
+    return None
+
+
 def vty_up(port, timeout=0.5):
     try:
         with socket.create_connection(("127.0.0.1", port), timeout=timeout):
@@ -81,10 +93,21 @@ def check_readiness():
             e200 = False
     log(f"  {'✓' if e200 else '✗'} ANTSDR E200 @ {E200_ADDR} (UHD): {'найден' if e200 else 'НЕ найден — нужен для TRX'}",
         "g" if e200 else "y")
-    # pySim / SIM (предупреждение, не блокер)
-    pysim = bool(resolve("pySim-prog.py") or resolve("pySim-prog"))
-    log(f"  {'✓' if pysim else '!'} pySim: {'есть' if pysim else 'НЕТ — без него не прописать IMSI/Ki в SIM/HLR'}",
+    # pySim + ридер (для прописки IMSI/Ki/OPc в SIM и HLR)
+    pysim = find_pysim()
+    log(f"  {'✓' if pysim else '!'} pySim: {pysim or 'НЕТ — клонируй osmocom/pysim'}",
         "g" if pysim else "y")
+    reader = False
+    if resolve("opensc-tool"):
+        try:
+            r = subprocess.run(["opensc-tool", "--list-readers"],
+                               capture_output=True, text=True, timeout=5)
+            reader = "No smart card readers" not in (r.stdout + r.stderr)
+        except (subprocess.TimeoutExpired, OSError):
+            reader = False
+    pcscd = subprocess.run(["pgrep", "-x", "pcscd"], capture_output=True).returncode == 0
+    log(f"  {'✓' if reader else '!'} SIM-ридер: {'карта/ридер виден' if reader else 'не вижу (воткни ридер с картой)'}"
+        f"  (pcscd {'жив' if pcscd else 'не запущен'})", "g" if reader else "y")
     return ok, e200
 
 
